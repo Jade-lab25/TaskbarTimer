@@ -88,7 +88,12 @@ public partial class StatsWindow : Window
         sb.AppendLine("任务名\t专注次数\t总时长\t平均单次\t最近一次日期");
         foreach (StatRow r in rows)
             sb.AppendLine($"{Clean(r.Task)}\t{r.Count}\t{Clean(r.TotalText)}\t{Clean(r.AvgText)}\t{Clean(r.LastDate)}");
-        Clipboard.SetText(sb.ToString());
+        if (!ClipboardHelper.TrySetText(sb.ToString()))
+        {
+            MessageBox.Show("复制失败：剪贴板被其他程序占用，请稍后重试。", "提示",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
         CopyStatus.Text = $"已复制 {rows.Count} 个任务到剪贴板";
     }
 

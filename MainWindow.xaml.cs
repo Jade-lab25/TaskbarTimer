@@ -373,7 +373,12 @@ public partial class MainWindow : Window
         sb.AppendLine("日期\t开始时间\t结束时间\t时长\t专注事项\t进展记录\t分心次数");
         foreach (var r in _rows)
             sb.AppendLine($"{Clean(r.Date)}\t{Clean(r.Start)}\t{Clean(r.End)}\t{Clean(r.DurationText)}\t{Clean(r.Task)}\t{Clean(r.Notes)}\t{Clean(r.DistractionText)}");
-        Clipboard.SetText(sb.ToString());
+        if (!ClipboardHelper.TrySetText(sb.ToString()))
+        {
+            MessageBox.Show("复制失败：剪贴板被其他程序占用，请稍后重试。", "提示",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
         LiveStatus.Text = $"已复制 {_rows.Count} 条记录到剪贴板";
     }
 
