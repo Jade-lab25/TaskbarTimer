@@ -43,7 +43,7 @@ dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=
 
 ### 分发方式
 
-直接把 `publish-self-contained\TaskbarTimer.exe`（约 68MB）发给对方，双击即用，免装 .NET 运行时。`TaskbarTimer.pdb` 是调试符号，不用发。
+直接把 `publish-self-contained\TaskbarTimer.exe`（约 72MB）发给对方，双击即用，免装 .NET 运行时。`TaskbarTimer.pdb` 是调试符号，不用发。
 
 ## 数据存储位置
 

@@ -375,8 +375,8 @@ public partial class MainWindow : Window
             sb.AppendLine($"{Clean(r.Date)}\t{Clean(r.Start)}\t{Clean(r.End)}\t{Clean(r.DurationText)}\t{Clean(r.Task)}\t{Clean(r.Notes)}\t{Clean(r.DistractionText)}");
         if (!ClipboardHelper.TrySetText(sb.ToString()))
         {
-            MessageBox.Show("复制失败：剪贴板被其他程序占用，请稍后重试。", "提示",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            // 极端情况下写入仍失败：只在状态栏轻提示，不弹模态框打断使用
+            LiveStatus.Text = "复制未完成，请再点一次「复制表格」";
             return;
         }
         LiveStatus.Text = $"已复制 {_rows.Count} 条记录到剪贴板";

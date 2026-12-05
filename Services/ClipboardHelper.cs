@@ -1,54 +1,110 @@
 using System.Runtime.InteropServices;
 using System.Threading;
-using System.Windows;
 
 namespace TaskbarTimer.Services;
 
 /// <summary>
-/// 剪贴板写入助手：处理「剪贴板被其他程序占用」导致的异常。
-/// 剪贴板管理工具、微信/QQ 剪贴板监听、远程桌面、某些输入法等会短暂锁定剪贴板，
-/// 此时 <see cref="Clipboard.SetText(string)"/> 可能抛 <see cref="ExternalException"/>
-/// （典型 HRESULT CLIPBRD_E_CANT_OPEN，0x800401D0）。
-/// 注意：WPF 的 SetText 在少数情况下会「抛异常但数据其实已成功写入」，
-/// 因此每次异常后都回读剪贴板校验，避免把「其实已复制成功」误报为失败。
+/// 原生 Win32 剪贴板写入助手。
+///
+/// 不使用 System.Windows.Clipboard：WPF 的实现基于 OLE 剪贴板（OleSetClipboard），
+/// 在装有剪贴板监听器（剪贴板管理器、微信/QQ、截图工具、远程桌面、输入法等）的系统上
+/// 非常容易抛 CLIPBRD_E_CANT_OPEN，而且一次失败后 OLE 内部状态残留会让后续重试连环失败。
+/// 浏览器 / Office / WPS 等程序走的是原生 OpenClipboard + SetClipboardData，
+/// 所以它们从不会弹「剪贴板被占用」。这里与它们对齐。
+///
+/// 另外不做「回读比对」：监听器改写内容、换行符规范化、回读时剪贴板被短暂打开等
+/// 都会让回读误判为失败，而原生 API 的返回值本身就是权威结果。
 /// </summary>
 public static class ClipboardHelper
 {
-    /// <summary>把文本写入剪贴板，自动重试并回读校验；成功返回 true，最终失败返回 false 且不抛异常。</summary>
+    private const uint CF_UNICODETEXT = 13;
+    private const uint GMEM_MOVEABLE = 0x0002;
+
+    /// <summary>剪贴板瞬时占用是 Windows 常态，由代码静默重试消化，不打扰用户。</summary>
+    private const int MaxAttempts = 25;
+    private const int RetryDelayMs = 20;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool OpenClipboard(IntPtr hWndNewOwner);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseClipboard();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EmptyClipboard();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GlobalLock(IntPtr hMem);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GlobalUnlock(IntPtr hMem);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GlobalFree(IntPtr hMem);
+
+    /// <summary>
+    /// 把文本写入剪贴板（UTF-16 / CF_UNICODETEXT，粘贴到 WPS/Excel 自动分列）。
+    /// 打开剪贴板遇到瞬时占用时短间隔重试；成功返回 true，最终失败返回 false，不抛异常。
+    /// </summary>
     public static bool TrySetText(string text)
     {
-        for (int attempt = 1; attempt <= 6; attempt++)
+        if (text is null) return false;
+
+        for (int attempt = 0; attempt < MaxAttempts; attempt++)
         {
+            if (!OpenClipboard(IntPtr.Zero))
+            {
+                Thread.Sleep(RetryDelayMs);
+                continue;
+            }
+
+            IntPtr hGlobal = IntPtr.Zero;
+            bool handedOff = false;
             try
             {
-                Clipboard.SetText(text);
-                return true;
-            }
-            catch (ExternalException)
-            {
-                // 剪贴板被占用：某些情况下数据其实已写入，先回读校验再决定是否重试
-                if (VerifyText(text)) return true;
-                Thread.Sleep(attempt * 60);
-            }
-            catch
-            {
-                // 其余任何异常：回读校验，成功则视为已复制，否则失败
-                return VerifyText(text);
-            }
-        }
-        return VerifyText(text);
-    }
+                // CF_UNICODETEXT 必须是 UTF-16LE，且以单个 '\0' 结尾
+                byte[] bytes = System.Text.Encoding.Unicode.GetBytes(text + "\0");
+                hGlobal = GlobalAlloc(GMEM_MOVEABLE, new UIntPtr((uint)bytes.Length));
+                if (hGlobal == IntPtr.Zero) return false;
 
-    /// <summary>回读剪贴板，判断文本是否已等于期望值（回读本身也可能被占用，需兜底）。</summary>
-    private static bool VerifyText(string text)
-    {
-        try
-        {
-            return Clipboard.ContainsText() && Clipboard.GetText() == text;
+                IntPtr ptr = GlobalLock(hGlobal);
+                if (ptr == IntPtr.Zero) return false;
+                try
+                {
+                    Marshal.Copy(bytes, 0, ptr, bytes.Length);
+                }
+                finally
+                {
+                    GlobalUnlock(hGlobal);
+                }
+
+                EmptyClipboard();
+                // 成功后 hGlobal 的所有权移交给系统，绝不能再 GlobalFree
+                IntPtr result = SetClipboardData(CF_UNICODETEXT, hGlobal);
+                if (result != IntPtr.Zero)
+                {
+                    handedOff = true;
+                    return true;
+                }
+            }
+            finally
+            {
+                if (!handedOff && hGlobal != IntPtr.Zero) GlobalFree(hGlobal);
+                CloseClipboard();
+            }
+
+            Thread.Sleep(RetryDelayMs);
         }
-        catch
-        {
-            return false;
-        }
+        return false;
     }
 }

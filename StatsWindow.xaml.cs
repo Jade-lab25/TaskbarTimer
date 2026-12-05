@@ -90,8 +90,8 @@ public partial class StatsWindow : Window
             sb.AppendLine($"{Clean(r.Task)}\t{r.Count}\t{Clean(r.TotalText)}\t{Clean(r.AvgText)}\t{Clean(r.LastDate)}");
         if (!ClipboardHelper.TrySetText(sb.ToString()))
         {
-            MessageBox.Show("复制失败：剪贴板被其他程序占用，请稍后重试。", "提示",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            // 极端情况下写入仍失败：只在状态栏轻提示，不弹模态框打断使用
+            CopyStatus.Text = "复制未完成，请再点一次「复制表格」";
             return;
         }
         CopyStatus.Text = $"已复制 {rows.Count} 个任务到剪贴板";
